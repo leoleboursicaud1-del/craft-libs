@@ -277,3 +277,16 @@ fn a_sequence_saved_without_a_name_does_not_refuse_the_project() {
     let (tree, _) = read_test(unnamed.as_bytes()).unwrap();
     assert!(tree.sequences.iter().any(|s| s.name == "Example"));
 }
+
+#[test]
+fn a_track_turned_down_on_its_fader_reads_quieter() {
+    // The fader's first parameter is its volume, a linear factor; an unset fader stores no value.
+    let volume = |xml: &str| read_test(xml.as_bytes()).unwrap().0.sequences[0].tracks[1].volume;
+    let unset = volume(&with_fader(""));
+    assert_eq!(unset, 1.0);
+    let lowered = with_fader("").replace(
+        r#"<Name>Volumen</Name></AudioComponentParam>"#,
+        r#"<Name>Volumen</Name><StartKeyframe>-91445760000000000,0.100000023842,0,0,0,0,0,0</StartKeyframe><CurrentValue>0.10000002384185791</CurrentValue></AudioComponentParam>"#,
+    );
+    assert!(volume(&lowered) < unset);
+}

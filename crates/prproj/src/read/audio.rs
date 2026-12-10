@@ -98,15 +98,10 @@ fn is_true(v: &str) -> bool {
 /// by index because the parameter `Name` is localised. Mute automation is not read: the value
 /// at the start of the sequence (`StartKeyframe`, else `CurrentValue`) is used and a warning says
 /// so. Without automation the mute is `CurrentValue`, else `StartKeyframe`.
-pub(super) fn fader_muted<'a, 'i>(
-    track: Node<'a, 'i>,
-    ids: &BTreeMap<&str, Node<'a, 'i>>,
-    work: &mut usize,
-    report: &mut Report,
-    context: &str,
-) -> Result<bool> {
+/// The track's mixer fader component (`AudioTrack/ComponentOwner` → chain → `AudioFader`).
+fn fader<'a, 'i>(track: Node<'a, 'i>, ids: &BTreeMap<&str, Node<'a, 'i>>, work: &mut usize) -> Result<Option<Node<'a, 'i>>> {
     let owner = child(track, "AudioTrack").and_then(|t| child(t, "ComponentOwner")).and_then(|o| child(o, "Components"));
-    let Some(chain) = referred(owner, ids, "ObjectRef") else { return Ok(false) };
+    let Some(chain) = referred(owner, ids, "ObjectRef") else { return Ok(None) };
     spend(work, chain)?;
     let components = child(chain, "ComponentChain").and_then(|c| child(c, "Components")).or_else(|| child(chain, "Components"));
     let fader = components
@@ -115,8 +110,44 @@ pub(super) fn fader_muted<'a, 'i>(
         .filter(|c| c.has_tag_name("Component"))
         .filter_map(|c| referred(Some(c), ids, "ObjectRef"))
         .find(|c| c.has_tag_name("AudioFader"));
-    let Some(fader) = fader else { return Ok(false) };
-    spend(work, fader)?;
+    if let Some(fader) = fader {
+        spend(work, fader)?;
+    }
+    Ok(fader)
+}
+
+/// An audio track's mixer fader volume (`AudioFader` `Param@Index` 0), as the stored linear
+/// factor: 1 is 0 dB, 0.1 is -20 dB. An unset fader stores no value and is 1. Volume automation
+/// is not read: the value at the start of the sequence is used and a warning says so.
+pub(super) fn fader_volume<'a, 'i>(
+    track: Node<'a, 'i>,
+    ids: &BTreeMap<&str, Node<'a, 'i>>,
+    work: &mut usize,
+    report: &mut Report,
+    context: &str,
+) -> Result<f64> {
+    let Some(fader) = fader(track, ids, work)? else { return Ok(1.0) };
+    let pointer = fader.descendants().find(|n| n.has_tag_name("Param") && n.attribute("Index") == Some("0"));
+    let Some(volume) = referred(pointer, ids, "ObjectRef") else { return Ok(1.0) };
+    spend(work, volume)?;
+    let start = value(volume, "StartKeyframe").and_then(|k| k.split(',').nth(1)).map(str::trim);
+    let current = value(volume, "CurrentValue");
+    let automated = value(volume, "Keyframes").is_some_and(|k| !k.trim().is_empty());
+    if automated {
+        warning(report, format!("{context}: track volume automation not imported; the starting value is used"));
+    }
+    let Some(raw) = (if automated { start.or(current) } else { current.or(start) }) else { return Ok(1.0) };
+    raw.parse::<f64>().ok().filter(|v| v.is_finite() && *v >= 0.0).ok_or_else(|| error("invalid track fader volume"))
+}
+
+pub(super) fn fader_muted<'a, 'i>(
+    track: Node<'a, 'i>,
+    ids: &BTreeMap<&str, Node<'a, 'i>>,
+    work: &mut usize,
+    report: &mut Report,
+    context: &str,
+) -> Result<bool> {
+    let Some(fader) = fader(track, ids, work)? else { return Ok(false) };
     let pointer = fader.descendants().find(|n| n.has_tag_name("Param") && n.attribute("Index") == Some("1"));
     let Some(mute) = referred(pointer, ids, "ObjectRef") else { return Ok(false) };
     spend(work, mute)?;

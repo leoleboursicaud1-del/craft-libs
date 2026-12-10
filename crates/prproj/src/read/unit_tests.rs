@@ -405,7 +405,7 @@ fn nesting_depth_is_checked_even_with_shortcuts_to_shared_sequences() {
             sample_rate: None,
             work_out: Tick::ZERO,
             markers: Vec::new(),
-            tracks: vec![Track { kind: "video".into(), index: 0, muted: false, name: None, locked: false, items }],
+            tracks: vec![Track { kind: "video".into(), index: 0, muted: false, name: None, locked: false, volume: 1.0, items }],
         });
     }
     assert!(validate_nesting(&seqs).is_err());

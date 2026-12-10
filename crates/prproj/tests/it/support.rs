@@ -74,7 +74,7 @@ pub fn sequence(uid: &str, tracks: Vec<Track>) -> Sequence {
 }
 
 pub fn track(kind: &str, index: usize, items: Vec<Item>) -> Track {
-    Track { kind: kind.into(), index, muted: false, name: None, locked: false, items }
+    Track { kind: kind.into(), index, muted: false, name: None, locked: false, volume: 1.0, items }
 }
 
 /// A clip of `/media/<id>.mov` from `start` to `end` seconds, from the media's start.

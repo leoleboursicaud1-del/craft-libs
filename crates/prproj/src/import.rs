@@ -266,6 +266,10 @@ impl<'d> Imp<'d, '_, '_> {
             }
             t.locked = track.locked;
             t.enabled = !track.muted;
+            if track.volume != 1.0 {
+                // FilmCraft and the OpenTimelineIO writer read a track's mixer volume from `volume_db`.
+                t.ext = Some(serde_json::json!({ "volume_db": gain_to_db(track.volume) }).to_string());
+            }
             let state = (t.enabled, t.locked);
             let source = landed.len();
             let mut on_track: Vec<(Option<usize>, ClipId, &'d Item)> = Vec::new();

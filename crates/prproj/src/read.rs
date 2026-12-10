@@ -155,6 +155,9 @@ pub struct Track {
     /// Locked (`IsLocked`).
     #[serde(default)]
     pub locked: bool,
+    /// Mixer fader volume of an audio track, as the stored linear factor: 1 is 0 dB, 0.1 is -20 dB.
+    #[serde(default = "unity_gain")]
+    pub volume: f64,
     /// Its clips, in document order.
     pub items: Vec<Item>,
 }
@@ -1062,6 +1065,7 @@ impl<'a, 'i> Reader<'a, 'i, '_> {
         }
         let muted = base.and_then(|b| child_text(b, "IsMuted")).is_some_and(|s| s.eq_ignore_ascii_case("true") || s == "1")
             || (kind == "audio" && audio::fader_muted(track, &self.objects.ids, self.work, self.report, name)?);
+        let volume = if kind == "audio" { audio::fader_volume(track, &self.objects.ids, self.work, self.report, name)? } else { 1.0 };
         let locked = base.and_then(|b| child_text(b, "IsLocked")).is_some_and(|s| s.eq_ignore_ascii_case("true") || s == "1");
         let track_name = base
             .and_then(|b| child(b, "Node"))
@@ -1082,7 +1086,7 @@ impl<'a, 'i> Reader<'a, 'i, '_> {
                 items.push(item);
             }
         }
-        Ok(Track { kind: kind.into(), index, muted, name: track_name, locked, items })
+        Ok(Track { kind: kind.into(), index, muted, name: track_name, locked, volume, items })
     }
 
     /// A timeline item, or `None` for a transition item: transitions are read with the clips
