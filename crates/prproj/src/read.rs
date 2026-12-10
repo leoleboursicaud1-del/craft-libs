@@ -201,6 +201,10 @@ pub struct Item {
     /// the sequence frame before Motion applies.
     #[serde(default)]
     pub scale_to_frame: bool,
+    /// The camera a multi-camera video clip shows: the index of the video track in its source
+    /// sequence (`SelectedTrackIndex`). None for other clips.
+    #[serde(default)]
+    pub multicam_angle: Option<u32>,
     /// The resolved path of its media file; none for generated media, adjustment layers, nests,
     /// graphics and unresolved sources.
     pub media_path: Option<String>,
@@ -1153,6 +1157,18 @@ impl<'a, 'i> Reader<'a, 'i, '_> {
         };
         let speed = clip.and_then(|s| value(s, "PlaybackSpeed")).unwrap_or("1").parse::<f64>().map_err(|_| error("invalid playback speed"))?;
         let scale_to_frame = clip.and_then(|s| child_text(s, "ScaleToFramePolicy")).is_some_and(|v| v.trim() == "1");
+        let multicam_angle = match clip.filter(|_| item.has_tag_name("VideoClipTrackItem")).map(|s| child(s, "Clip").unwrap_or(s)) {
+            Some(c) if child_text(c, "IsMulticam").is_some_and(|v| v.trim() == "true" || v.trim() == "1") => Some(
+                child_text(c, "SelectedTrackIndex")
+                    .unwrap_or("0")
+                    .trim()
+                    .parse::<u32>()
+                    .ok()
+                    .filter(|a| *a < 1000)
+                    .ok_or_else(|| error("invalid multi-camera angle"))?,
+            ),
+            _ => None,
+        };
         let gain = match clip.and_then(|s| child_text(s, "Gain")) {
             Some(raw) => raw.trim().parse::<f64>().ok().filter(|g| g.is_finite() && *g >= 0.0).ok_or_else(|| error("invalid audio clip gain"))?,
             None => 1.0,
@@ -1208,6 +1224,7 @@ impl<'a, 'i> Reader<'a, 'i, '_> {
             speed,
             gain,
             scale_to_frame,
+            multicam_angle,
             text: parts.text,
             audio_category,
             effects: parts.effects,

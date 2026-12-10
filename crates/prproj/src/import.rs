@@ -384,6 +384,13 @@ impl<'d> Imp<'d, '_, '_> {
         if let Some(text) = &item.text {
             c.ext = ext(serde_json::json!({ "text": text }));
         }
+        if let Some(angle) = item.multicam_angle {
+            // FilmCraft reads a multi-camera clip's angle from `multicam_angle` at the top level.
+            let mut meta: serde_json::Map<String, serde_json::Value> =
+                c.ext.as_deref().and_then(|e| serde_json::from_str(e).ok()).unwrap_or_default();
+            meta.insert("multicam_angle".into(), angle.into());
+            c.ext = Some(serde_json::Value::Object(meta).to_string());
+        }
         self.media_markers(source, &item.media_markers);
         self.motion(&mut c, item, settings);
         self.transform(&mut c, item, settings);

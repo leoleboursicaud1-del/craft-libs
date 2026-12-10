@@ -94,6 +94,7 @@ pub fn clip(id: &str, start: i64, end: i64) -> Item {
         speed: 1.0,
         gain: 1.0,
         scale_to_frame: false,
+        multicam_angle: None,
         media_path: Some(format!("/media/{id}.mov")),
         synthetic: None,
         adjustment_layer: None,

@@ -317,3 +317,18 @@ fn a_transform_zoom_is_read_by_parameter_id_with_its_keyframes() {
     assert_eq!(t["shutter_override"].value, Value::Bool(false));
     assert!(!report.entries.iter().any(|e| e.message.contains("Transformation not rendered")));
 }
+
+#[test]
+fn a_multicamera_clip_keeps_the_camera_it_shows() {
+    let xml = fixture().replace(
+        "<PlaybackSpeed>1</PlaybackSpeed></VideoClip>",
+        "<PlaybackSpeed>1</PlaybackSpeed><SelectedTrackIndex>1</SelectedTrackIndex><IsMulticam>true</IsMulticam></VideoClip>",
+    );
+    let (tree, _) = read_test(xml.as_bytes()).unwrap();
+    let items = tree.sequences[0].tracks.iter().flat_map(|t| &t.items);
+    let angles: Vec<_> = items.map(|i| i.multicam_angle).collect();
+    assert!(angles.contains(&Some(1)), "the video clip shows the second camera");
+    assert!(angles.contains(&None), "an audio clip carries no camera");
+    let (plain, _) = read_test(fixture().as_bytes()).unwrap();
+    assert!(plain.sequences[0].tracks.iter().flat_map(|t| &t.items).all(|i| i.multicam_angle.is_none()));
+}

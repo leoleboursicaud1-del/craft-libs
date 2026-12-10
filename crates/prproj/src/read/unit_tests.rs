@@ -382,6 +382,7 @@ fn nesting_depth_is_checked_even_with_shortcuts_to_shared_sequences() {
         speed: 1.0,
         gain: 1.0,
         scale_to_frame: false,
+        multicam_angle: None,
         media_path: None,
         synthetic: None,
         adjustment_layer: None,
