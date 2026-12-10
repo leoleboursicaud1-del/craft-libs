@@ -208,6 +208,10 @@ pub struct Item {
     /// The resolved path of its media file; none for generated media, adjustment layers, nests,
     /// graphics and unresolved sources.
     pub media_path: Option<String>,
+    /// The After Effects composition it plays through Dynamic Link, when `media_path` is the
+    /// After Effects project: many compositions share that one file.
+    #[serde(default)]
+    pub dynamic_link: Option<String>,
     /// Media Premiere generates itself (black video, colour matte...), in place of a file path.
     #[serde(default)]
     pub synthetic: Option<SyntheticMedia>,
@@ -522,6 +526,16 @@ fn media_path(n: Node<'_, '_>, base_dir: Option<&str>) -> Option<String> {
         return Some(relative);
     }
     Some(craft_timeline::path::resolve_path(stored, base_dir))
+}
+
+/// The composition a Dynamic Link `Media` plays: its `Title` is `composition/project.aep` and its
+/// path is that After Effects project.
+fn dynamic_link_composition(n: Node<'_, '_>, path: &str) -> Option<String> {
+    if !path.to_ascii_lowercase().ends_with(".aep") {
+        return None;
+    }
+    let (composition, project) = child_text(n, "Title")?.rsplit_once('/')?;
+    (!composition.is_empty() && project.to_ascii_lowercase().ends_with(".aep")).then(|| composition.to_string())
 }
 
 /// A POSIX path saved with three or more leading slashes (`///Users/...`, as some Premiere
@@ -953,6 +967,7 @@ struct Components {
 /// Where a timeline item's picture or sound comes from, and its master clip's markers.
 struct ItemSource {
     media_path: Option<String>,
+    dynamic_link: Option<String>,
     synthetic: Option<SyntheticMedia>,
     adjustment_layer: Option<String>,
     nested_sequence: Option<String>,
@@ -1241,6 +1256,7 @@ impl<'a, 'i> Reader<'a, 'i, '_> {
             extra_transforms: parts.extra_transforms,
             mapped_effects: parts.mapped_effects,
             media_path: source.media_path,
+            dynamic_link: source.dynamic_link,
             synthetic: source.synthetic,
             adjustment_layer: source.adjustment_layer,
             media_markers: source.media_markers,
@@ -1485,7 +1501,8 @@ impl<'a, 'i> Reader<'a, 'i, '_> {
             *self.work = self.work.checked_sub(uid.len() / 64).ok_or_else(|| error("sequence reference work limit exceeded"))?;
         }
         let media_markers = if media_path.is_some() { self.media_markers(master, label, skipped)? } else { Vec::new() };
-        Ok(ItemSource { media_path, synthetic, adjustment_layer, nested_sequence, media_markers })
+        let dynamic_link = media_path.as_deref().and_then(|path| target.and_then(|n| dynamic_link_composition(n, path)));
+        Ok(ItemSource { media_path, dynamic_link, synthetic, adjustment_layer, nested_sequence, media_markers })
     }
 
     /// The media path or nested sequence an unresolved source reference names by its title. A

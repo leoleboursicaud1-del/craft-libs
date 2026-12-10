@@ -96,6 +96,7 @@ pub fn clip(id: &str, start: i64, end: i64) -> Item {
         scale_to_frame: false,
         multicam_angle: None,
         media_path: Some(format!("/media/{id}.mov")),
+        dynamic_link: None,
         synthetic: None,
         adjustment_layer: None,
         media_markers: Vec::new(),

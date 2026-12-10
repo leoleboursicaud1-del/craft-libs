@@ -388,3 +388,18 @@ fn a_mirror_is_read_with_its_center_and_angle() {
     assert_eq!(controls["angle"].value, Value::Float(-90.0));
     assert!(!report.entries.iter().any(|e| e.message.contains("Mirror")));
 }
+
+#[test]
+fn a_dynamic_link_clip_names_the_composition_it_plays() {
+    // The clip names its source media, as Premiere writes it.
+    let xml = fixture().replace(r#"<VideoClip ObjectID="vc">"#, r#"<VideoClip ObjectID="vc"><Source ObjectRef="src"/>"#).replace(
+        "<Media><Title>example.mov</Title><FilePath>example.mov</FilePath></Media>",
+        r#"<VideoMediaSource ObjectID="src"><MediaSource><Media ObjectURef="m"/></MediaSource></VideoMediaSource>
+<Media ObjectUID="m"><Title>chapter_1/animations.aep</Title><FilePath>/projects/animations.aep</FilePath></Media>"#,
+    );
+    let (tree, _) = read_test(xml.as_bytes()).unwrap();
+    let item = &tree.sequences[0].tracks[0].items[0];
+    assert_eq!(item.dynamic_link.as_deref(), Some("chapter_1"));
+    let (plain, _) = read_test(fixture().as_bytes()).unwrap();
+    assert!(plain.sequences[0].tracks.iter().flat_map(|t| &t.items).all(|i| i.dynamic_link.is_none()));
+}

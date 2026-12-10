@@ -427,6 +427,11 @@ impl<'d> Imp<'d, '_, '_> {
         if let Some(synthetic) = &item.synthetic {
             return Some(self.generator(synthetic, &item.label, settings, Tick::ZERO));
         }
+        if let (Some(path), Some(composition)) = (&item.media_path, &item.dynamic_link) {
+            // One item per composition: they all share the After Effects project's path.
+            let spec = MediaSpec { kind: Some(MediaKind::Movie), ..MediaSpec::default() };
+            return Some(self.b.file_media(&format!("prproj-dynamic-link:{path}#{composition}"), composition, path, &spec, None));
+        }
         if let Some(path) = &item.media_path {
             return Some(self.file(path, &item.label));
         }

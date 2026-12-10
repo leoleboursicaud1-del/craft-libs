@@ -384,6 +384,7 @@ fn nesting_depth_is_checked_even_with_shortcuts_to_shared_sequences() {
         scale_to_frame: false,
         multicam_angle: None,
         media_path: None,
+        dynamic_link: None,
         synthetic: None,
         adjustment_layer: None,
         media_markers: Vec::new(),
