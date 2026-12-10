@@ -56,7 +56,8 @@ fn lumetri_uses_stable_ids_without_requiring_optional_control_type() {
     let e = c.color.first().expect("color component read");
     assert_eq!(e.params["saturation"].value, Value::Float(82.0));
     assert_eq!(e.params["creative_sat"].value, Value::Float(115.0));
-    assert_eq!(e.params["exposure"].value, Value::Float(0.7));
+    // Premiere's Exposure is converted to the shared model's stronger unit: still a brightening.
+    assert!(matches!(e.params["exposure"].value, Value::Float(x) if x > 0.0 && x < 0.7));
 }
 
 #[test]
@@ -232,4 +233,42 @@ fn lumetri_keeps_the_lut_files_it_applies() {
     let luts = &tree.sequences[0].tracks[0].items[0].color[0].luts;
     assert_eq!(luts["input_lut"], "/grades/match é.cube");
     assert_eq!(luts["look_lut"], "/grades/look.cube");
+}
+
+#[test]
+fn lumetri_reads_its_rgb_curves_and_color_wheels() {
+    use base64::Engine as _;
+    let b64 = |bytes: Vec<u8>| base64::engine::general_purpose::STANDARD.encode(bytes);
+    // Four 520-byte curves: a kind, a point count, then 32 (x, y) doubles. Only luma is bent.
+    let mut curves = Vec::new();
+    for points in
+        [vec![[0.0, 0.0], [0.25, 0.15], [1.0, 1.0]], vec![[0.0, 0.0], [1.0, 1.0]], vec![[0.0, 0.0], [1.0, 1.0]], vec![[0.0, 0.0], [1.0, 1.0]]]
+    {
+        let mut c = vec![0u8; 520];
+        c[4..8].copy_from_slice(&u32::try_from(points.len()).unwrap().to_le_bytes());
+        for (i, [x, y]) in points.iter().enumerate() {
+            c[8 + 16 * i..16 + 16 * i].copy_from_slice(&f64::to_le_bytes(*x));
+            c[16 + 16 * i..24 + 16 * i].copy_from_slice(&f64::to_le_bytes(*y));
+        }
+        curves.extend(c);
+    }
+    // Shadows pushed to blue (240 degrees) and darkened; the other wheels neutral.
+    let wheels: Vec<u8> = [240.0, 0.3, 0.25, 0.0, 0.5, 0.0, 0.0, 0.5, 0.0, 0.0, 0.5, 0.0].iter().flat_map(|v: &f64| v.to_le_bytes()).collect();
+    let xml = fixture(
+        r#"<VideoFilterComponent ObjectID="fx"><MatchName>AE.ADBE Lumetri</MatchName><Component><Params><Param ObjectRef="curves"/><Param ObjectRef="wheels"/></Params></Component></VideoFilterComponent>"#,
+        &format!(
+            r#"<ArbVideoComponentParam ObjectID="curves"><ParameterID>39</ParameterID><StartKeyframeValue Encoding="base64">{}</StartKeyframeValue></ArbVideoComponentParam>
+<ArbVideoComponentParam ObjectID="wheels"><ParameterID>47</ParameterID><StartKeyframeValue Encoding="base64">{}</StartKeyframeValue></ArbVideoComponentParam>"#,
+            b64(curves),
+            b64(wheels)
+        ),
+    );
+    let (tree, _) = read_test(xml.as_bytes()).unwrap();
+    let e = &tree.sequences[0].tracks[0].items[0].color[0];
+    assert!(e.curves["curve_luma"].iter().any(|[x, y]| y < x), "the luma curve keeps its bend");
+    assert_eq!(e.curves["curve_red"].len(), 2);
+    let Value::Point { x, y } = e.params["wheel_shadows"].value else { panic!("shadows wheel is a point") };
+    assert!(y < 0.0 && x < 0.0, "a blue push points toward 240 degrees");
+    assert!(matches!(e.params["wheel_shadows_l"].value, Value::Float(l) if l < 0.0));
+    assert!(matches!(e.params["wheel_midtones_l"].value, Value::Float(l) if l == 0.0));
 }

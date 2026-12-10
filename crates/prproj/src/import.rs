@@ -668,12 +668,23 @@ impl<'d> Imp<'d, '_, '_> {
                         Value::Float(f) => ParamValue::Bool(f != 0.0),
                         v => value_of(v),
                     }),
+                    ParamValue::Vec2(_) => param_of(p, value_of),
                     _ => {
                         self.warn(format!("Lumetri Color control {name} has a type the document does not store; skipped"));
                         continue;
                     }
                 };
                 instance.params.insert(pd.id.clone(), param);
+            }
+            for (name, points) in &component.curves {
+                match def.param(name) {
+                    // FilmCraft stores a curve as its own serialised value.
+                    Some(pd) if matches!(pd.default, ParamValue::Opaque(_)) => {
+                        let curve = serde_json::json!({ "Curve": points });
+                        instance.params.insert(pd.id.clone(), TlParam::new(ParamValue::Opaque(curve.to_string())));
+                    }
+                    _ => self.warn(format!("Lumetri Color {name} is not in the application's effect; the curve was not imported")),
+                }
             }
             for (name, path) in &component.luts {
                 match def.param(name) {

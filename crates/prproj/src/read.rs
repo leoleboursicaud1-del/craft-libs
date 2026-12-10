@@ -315,6 +315,9 @@ pub struct ColorComponent {
     /// The LUT files it applies, by control (`input_lut`, `look_lut`), as stored paths.
     #[serde(default)]
     pub luts: BTreeMap<String, String>,
+    /// Its RGB curves by control (`curve_luma`, `curve_red`...), as `[x, y]` points in 0..=1.
+    #[serde(default)]
+    pub curves: BTreeMap<String, Vec<[f64; 2]>>,
 }
 /// A sequence or master clip marker (a `DVAMarker` record).
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]

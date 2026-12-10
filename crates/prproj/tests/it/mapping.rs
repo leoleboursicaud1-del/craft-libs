@@ -288,7 +288,7 @@ fn lumetri_maps_through_the_catalog_or_is_reported_once() {
         params.insert("exposure".to_string(), Param { value: Value::Float(1.5), keyframes: Vec::new() });
         params.insert("basic_on".to_string(), Param { value: Value::Bool(false), keyframes: Vec::new() });
         params.insert("vibrance".to_string(), Param { value: Value::Float(10.0), keyframes: Vec::new() });
-        c.color = vec![ColorComponent { enabled: false, params, luts: Default::default() }];
+        c.color = vec![ColorComponent { enabled: false, params, luts: Default::default(), curves: Default::default() }];
         c
     };
     let doc = document(vec![sequence("s", vec![track("video", 0, vec![graded("a")]), track("video", 1, vec![graded("b")])])]);

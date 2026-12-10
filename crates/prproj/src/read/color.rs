@@ -41,6 +41,9 @@ fn mapped(id: &str) -> Option<&'static str> {
     })
 }
 
+/// Premiere Exposure units per shared-model Exposure unit.
+const EXPOSURE_SCALE: f64 = 0.5;
+
 /// A stored value of control `key`: a switch for a section switch, else a finite number.
 fn convert(raw: &str, key: &str) -> Result<Value> {
     if key.ends_with("_on") {
@@ -57,6 +60,74 @@ fn convert(raw: &str, key: &str) -> Result<Value> {
     Ok(Value::Float(v))
 }
 
+/// A base64 blob of at most 64 KiB.
+fn blob(encoded: &str) -> Result<Vec<u8>> {
+    use base64::Engine as _;
+    if encoded.len() > 96 * 1024 {
+        return Err(error("Lumetri blob too large"));
+    }
+    base64::engine::general_purpose::STANDARD
+        .decode(encoded.chars().filter(|c| !c.is_whitespace()).collect::<String>())
+        .map_err(|_| error("invalid Lumetri blob"))
+}
+
+/// Little-endian doubles of `bytes`.
+fn doubles(bytes: &[u8]) -> Vec<f64> {
+    bytes.as_chunks::<8>().0.iter().map(|&d| f64::from_le_bytes(d)).collect()
+}
+
+/// The RGB curves blob: four 520-byte curves (luma, red, green, blue), each a u32 kind, a u32
+/// point count and 32 `(x, y)` doubles. Layout read from contributor-owned project XML.
+fn curves(bytes: &[u8]) -> Result<Vec<Vec<[f64; 2]>>> {
+    if bytes.is_empty() {
+        return Ok(Vec::new());
+    }
+    if bytes.len() != 4 * 520 {
+        return Err(error("unexpected Lumetri curves size"));
+    }
+    bytes
+        .chunks(520)
+        .map(|c| {
+            let count = u32::from_le_bytes([c[4], c[5], c[6], c[7]]) as usize;
+            if count > 32 {
+                return Err(error("too many Lumetri curve points"));
+            }
+            let d = doubles(&c[8..8 + 16 * count]);
+            let points: Vec<[f64; 2]> = d.as_chunks::<2>().0.to_vec();
+            if points.iter().flatten().any(|v| !v.is_finite() || !(-0.001..=1.001).contains(v)) {
+                return Err(error("Lumetri curve point outside 0..1"));
+            }
+            Ok(points)
+        })
+        .collect()
+}
+
+/// The color wheels blob: `(hue degrees, lightness with 0.5 neutral, strength 0..1)` for the
+/// shadows, midtones and highlights wheels, then one more. A wheel becomes a point at its hue
+/// (red at 0 degrees) and strength, and lightness becomes -100..=100.
+fn wheels(bytes: &[u8]) -> Result<Vec<(Value, Value)>> {
+    if bytes.is_empty() {
+        return Ok(Vec::new());
+    }
+    if bytes.len() != 96 {
+        return Err(error("unexpected Lumetri wheels size"));
+    }
+    let d = doubles(bytes);
+    if d.iter().any(|v| !v.is_finite()) {
+        return Err(error("non-finite Lumetri wheel"));
+    }
+    Ok(d.as_chunks::<3>()
+        .0
+        .iter()
+        .take(3)
+        .map(|&[hue, lightness, strength]| {
+            let (sin, cos) = hue.to_radians().sin_cos();
+            let r = strength.clamp(0.0, 1.0);
+            (Value::Point { x: r * cos, y: r * sin }, Value::Float(((lightness - 0.5) * 200.0).clamp(-100.0, 100.0)))
+        })
+        .collect())
+}
+
 /// A Lumetri component: its scalar controls and their keyframes, by stable `ParameterID`. Curves,
 /// wheels, LUTs and HSL data are reported, not read.
 pub(super) fn read<'a, 'i>(
@@ -66,8 +137,12 @@ pub(super) fn read<'a, 'i>(
     report: &mut Report,
     decoded: &mut DecodedText<'a, 'i>,
 ) -> Result<ColorComponent> {
-    let mut effect =
-        ColorComponent { enabled: !matches!(value(component, "Bypass"), Some("true" | "1")), params: BTreeMap::new(), luts: BTreeMap::new() };
+    let mut effect = ColorComponent {
+        enabled: !matches!(value(component, "Bypass"), Some("true" | "1")),
+        params: BTreeMap::new(),
+        luts: BTreeMap::new(),
+        curves: BTreeMap::new(),
+    };
     let mut seen = BTreeSet::new();
     for pointer in component.descendants().filter(|n| n.has_tag_name("Param")) {
         let Some(p) = referred(Some(pointer), ids, "ObjectRef") else { continue };
@@ -89,12 +164,35 @@ pub(super) fn read<'a, 'i>(
             }
             continue;
         }
+        // The RGB curves and the three color wheels are stored as binary blobs.
+        if let Some(id @ ("39" | "47")) = child_text(p, "ParameterID") {
+            let Some(v) = child(p, "StartKeyframeValue") else { continue };
+            let bytes = blob(super::xml::text(decoded.holder(v, work)?))?;
+            if id == "39" {
+                for (name, points) in ["curve_luma", "curve_red", "curve_green", "curve_blue"].into_iter().zip(curves(&bytes)?) {
+                    effect.curves.insert(name.into(), points);
+                }
+            } else {
+                for (name, (wheel, lightness)) in ["wheel_shadows", "wheel_midtones", "wheel_highlights"].into_iter().zip(wheels(&bytes)?) {
+                    effect.params.insert(name.into(), Param::new(wheel));
+                    effect.params.insert(format!("{name}_l"), Param::new(lightness));
+                }
+            }
+            continue;
+        }
         let Some(key) = child_text(p, "ParameterID").and_then(mapped) else { continue };
         if !seen.insert(key) {
             return Err(error("duplicate mapped color parameter"));
         }
         let Some(raw) = static_parameter_value(p) else { continue };
         let mut param = Param::new(convert(raw, key)?);
+        // Premiere's Exposure brightens about half as much per unit as the shared Lumetri model's
+        // (measured on contributor-owned footage: 0.8 in Premiere matched 0.4 here).
+        let scale = |v: Value| match (key, v) {
+            ("exposure", Value::Float(f)) => Value::Float(f * EXPOSURE_SCALE),
+            (_, v) => v,
+        };
+        param.value = scale(param.value);
         if let Some(keys) = child_text(p, "Keyframes") {
             if key.ends_with("_on") {
                 warning(report, "animated Lumetri section switches unsupported; static value used");
@@ -113,7 +211,7 @@ pub(super) fn read<'a, 'i>(
                     if !(0..=Tick::MAX.0).contains(&tick) {
                         return Err(error("color keyframe outside tick bounds"));
                     }
-                    let value = convert(fields.next().ok_or_else(|| error("color keyframe missing value"))?, key)?;
+                    let value = scale(convert(fields.next().ok_or_else(|| error("color keyframe missing value"))?, key)?);
                     param.keyframes.push(Keyframe { time: Tick(tick), value, hold: false });
                 }
                 param.keyframes.sort_by_key(|k| k.time);
@@ -129,7 +227,7 @@ pub(super) fn read<'a, 'i>(
     }
     warning(
         report,
-        "Lumetri scalar controls imported; LUT files by path; curves, wheels and HSL data not imported; renderer parity is not guaranteed",
+        "Lumetri scalar controls imported; LUT files, RGB curves and color wheels; hue curves and HSL data not imported; renderer parity is not guaranteed",
     );
     Ok(effect)
 }
