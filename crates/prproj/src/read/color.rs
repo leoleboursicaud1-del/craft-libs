@@ -2,8 +2,8 @@
 //! storytold/filmcraft#1694 informed matching effects to controls, but its optional
 //! control-type/name matching cannot read these files. Stable IDs avoid duplicate labels and work
 //! when ParameterControlType is omitted. Original work.
-use super::xml::child_text;
-use super::{ColorComponent, Keyframe, Param, Value, error, referred, spend, static_parameter_value, value, warning};
+use super::xml::{child, child_text};
+use super::{ColorComponent, DecodedText, Keyframe, Param, Value, error, referred, spend, static_parameter_value, utf16_text, value, warning};
 use crate::Result;
 use craft_timeline::report::Report;
 use craft_timeline::time::Tick;
@@ -64,12 +64,31 @@ pub(super) fn read<'a, 'i>(
     ids: &BTreeMap<&str, Node<'a, 'i>>,
     work: &mut usize,
     report: &mut Report,
+    decoded: &mut DecodedText<'a, 'i>,
 ) -> Result<ColorComponent> {
-    let mut effect = ColorComponent { enabled: !matches!(value(component, "Bypass"), Some("true" | "1")), params: BTreeMap::new() };
+    let mut effect =
+        ColorComponent { enabled: !matches!(value(component, "Bypass"), Some("true" | "1")), params: BTreeMap::new(), luts: BTreeMap::new() };
     let mut seen = BTreeSet::new();
     for pointer in component.descendants().filter(|n| n.has_tag_name("Param")) {
         let Some(p) = referred(Some(pointer), ids, "ObjectRef") else { continue };
         spend(work, p)?;
+        // The Basic Correction input LUT and the Creative look are stored as file paths.
+        let lut = match child_text(p, "ParameterID") {
+            Some("4") => Some("input_lut"),
+            Some("24") => Some("look_lut"),
+            _ => None,
+        };
+        if let Some(lut) = lut {
+            // Premiere writes a value once and leaves later copies empty, naming it by `BinaryHash`.
+            let stored = match child(p, "StartKeyframeValue") {
+                Some(v) => Some(super::xml::text(decoded.holder(v, work)?)),
+                None => None,
+            };
+            if let Some(path) = stored.and_then(utf16_text).filter(|p| p.contains(['/', '\\'])) {
+                effect.luts.insert(lut.into(), path);
+            }
+            continue;
+        }
         let Some(key) = child_text(p, "ParameterID").and_then(mapped) else { continue };
         if !seen.insert(key) {
             return Err(error("duplicate mapped color parameter"));
@@ -108,6 +127,9 @@ pub(super) fn read<'a, 'i>(
         }
         effect.params.insert(key.into(), param);
     }
-    warning(report, "Lumetri scalar controls imported; opaque LUTs, curves, wheels and HSL data not imported; renderer parity is not guaranteed");
+    warning(
+        report,
+        "Lumetri scalar controls imported; LUT files by path; curves, wheels and HSL data not imported; renderer parity is not guaranteed",
+    );
     Ok(effect)
 }

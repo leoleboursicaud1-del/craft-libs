@@ -209,3 +209,27 @@ fn a_color_component_no_imported_clip_reaches_is_reported_not_dropped_silently()
     assert!(report.mentions("clip skipped"), "{report:?}");
     assert_eq!(report.entries.iter().filter(|e| e.message.contains(unattached)).count(), 1, "{report:?}");
 }
+
+#[test]
+fn lumetri_keeps_the_lut_files_it_applies() {
+    use base64::Engine as _;
+    let utf16 = |s: &str| {
+        let bytes: Vec<u8> = s.encode_utf16().chain([0]).flat_map(u16::to_le_bytes).collect();
+        base64::engine::general_purpose::STANDARD.encode(bytes)
+    };
+    let xml = fixture(
+        r#"<VideoFilterComponent ObjectID="fx"><MatchName>AE.ADBE Lumetri</MatchName><Component><Params><Param ObjectRef="in"/><Param ObjectRef="look"/></Params></Component></VideoFilterComponent>"#,
+        &format!(
+            // The look's value is written once elsewhere and named by its BinaryHash.
+            r#"<ArbVideoComponentParam ObjectID="in"><ParameterID>4</ParameterID><StartKeyframeValue Encoding="base64">{}</StartKeyframeValue></ArbVideoComponentParam>
+<ArbVideoComponentParam ObjectID="look"><ParameterID>24</ParameterID><StartKeyframeValue Encoding="base64" BinaryHash="h"/></ArbVideoComponentParam>
+<ArbVideoComponentParam ObjectID="unused"><ParameterID>24</ParameterID><StartKeyframeValue Encoding="base64" BinaryHash="h">{}</StartKeyframeValue></ArbVideoComponentParam>"#,
+            utf16("/grades/match é.cube"),
+            utf16("/grades/look.cube")
+        ),
+    );
+    let (tree, _) = read_test(xml.as_bytes()).unwrap();
+    let luts = &tree.sequences[0].tracks[0].items[0].color[0].luts;
+    assert_eq!(luts["input_lut"], "/grades/match é.cube");
+    assert_eq!(luts["look_lut"], "/grades/look.cube");
+}

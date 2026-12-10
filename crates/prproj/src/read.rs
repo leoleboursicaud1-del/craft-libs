@@ -312,6 +312,9 @@ pub struct ColorComponent {
     pub enabled: bool,
     /// Its controls, by name (`exposure`, `temperature`, `basic_on`...).
     pub params: BTreeMap<String, Param>,
+    /// The LUT files it applies, by control (`input_lut`, `look_lut`), as stored paths.
+    #[serde(default)]
+    pub luts: BTreeMap<String, String>,
 }
 /// A sequence or master clip marker (a `DVAMarker` record).
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -577,6 +580,19 @@ fn sequence_rate(value: &str) -> Result<FrameRate> {
         .into_iter()
         .min_by(|a, b| (distance(a) * i128::from(b.den)).cmp(&(distance(b) * i128::from(a.den))))
         .ok_or_else(|| error("no supported sequence frame rates"))
+}
+
+/// A base64 payload of NUL-terminated UTF-16LE text, as Lumetri stores a LUT path.
+fn utf16_text(encoded: &str) -> Option<String> {
+    if encoded.len() > 64 * 1024 {
+        return None;
+    }
+    let bytes = base64::engine::general_purpose::STANDARD.decode(encoded.chars().filter(|c| !c.is_whitespace()).collect::<String>()).ok()?;
+    if bytes.len() % 2 != 0 {
+        return None;
+    }
+    let units: Vec<u16> = bytes.as_chunks::<2>().0.iter().map(|&unit| u16::from_le_bytes(unit)).take_while(|&u| u != 0).collect();
+    String::from_utf16(&units).ok().filter(|s| !s.trim().is_empty())
 }
 
 /// The text of a base64 caption block or Source Text payload: [`utf16_json_text`], else
@@ -1272,7 +1288,7 @@ impl<'a, 'i> Reader<'a, 'i, '_> {
         } else if kind == "video" && transform::is_transform(match_name) && parts.transform.is_empty() {
             parts.transform = transform::read(c, &self.objects.ids, self.work, self.report)?;
         } else if kind == "video" && is_color_component(c) {
-            parts.color.push(color::read(c, &self.objects.ids, self.work, self.report)?);
+            parts.color.push(color::read(c, &self.objects.ids, self.work, self.report, &mut self.decoded)?);
         } else if kind == "audio" && match_name.is_some_and(|m| m.starts_with("Internal Volume") || m.starts_with("Internal Channel Volume")) {
             audio::read(c, match_name.unwrap_or_default(), &self.objects.ids, self.work, &mut parts.audio, self.report)?;
         } else if !is_text && !is_shape {

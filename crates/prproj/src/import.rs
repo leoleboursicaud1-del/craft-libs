@@ -675,6 +675,14 @@ impl<'d> Imp<'d, '_, '_> {
                 };
                 instance.params.insert(pd.id.clone(), param);
             }
+            for (name, path) in &component.luts {
+                match def.param(name) {
+                    Some(pd) if matches!(pd.default, ParamValue::Text(_)) => {
+                        instance.params.insert(pd.id.clone(), TlParam::new(ParamValue::Text(path.clone())));
+                    }
+                    _ => self.warn(format!("Lumetri Color {name} is not in the application's effect; the LUT was not imported")),
+                }
+            }
             c.effects.push(instance);
         }
     }
