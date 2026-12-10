@@ -332,3 +332,59 @@ fn a_multicamera_clip_keeps_the_camera_it_shows() {
     let (plain, _) = read_test(fixture().as_bytes()).unwrap();
     assert!(plain.sequences[0].tracks.iter().flat_map(|t| &t.items).all(|i| i.multicam_angle.is_none()));
 }
+
+#[test]
+fn a_second_transform_on_a_clip_is_kept_after_the_first() {
+    let geo = |id: &str, param: &str, scale: &str| {
+        format!(
+            r#"<VideoFilterComponent ObjectID="{id}"><Component><Params><Param Index="3" ObjectRef="{param}"/></Params></Component><MatchName>AE.ADBE Geometry2</MatchName></VideoFilterComponent>
+<VideoComponentParam ObjectID="{param}"><ParameterID>3</ParameterID><CurrentValue>{scale}</CurrentValue></VideoComponentParam>"#
+        )
+    };
+    let xml = fixture()
+        .replace(
+            r#"<VideoClipTrackItem ObjectID="v"><ClipTrackItem>"#,
+            r#"<VideoClipTrackItem ObjectID="v"><ClipTrackItem><ComponentOwner><Components ObjectRef="vchain"/></ComponentOwner>"#,
+        )
+        .replace(
+            "</PremiereData>",
+            &format!(
+                r#"<VideoComponentChain ObjectID="vchain"><ComponentChain><Components><Component Index="0" ObjectRef="g1"/><Component Index="1" ObjectRef="g2"/></Components></ComponentChain></VideoComponentChain>
+{}
+{}
+</PremiereData>"#,
+                geo("g1", "s1", "150"),
+                geo("g2", "s2", "80")
+            ),
+        );
+    let (tree, report) = read_test(xml.as_bytes()).unwrap();
+    let item = &tree.sequences[0].tracks[0].items[0];
+    assert_eq!(item.transform["scale_height"].value, Value::Float(150.0));
+    assert_eq!(item.extra_transforms.len(), 1);
+    assert_eq!(item.extra_transforms[0]["scale_height"].value, Value::Float(80.0));
+    assert!(!report.entries.iter().any(|e| e.message.contains("Geometry2")));
+}
+
+#[test]
+fn a_mirror_is_read_with_its_center_and_angle() {
+    let xml = fixture()
+        .replace(
+            r#"<VideoClipTrackItem ObjectID="v"><ClipTrackItem>"#,
+            r#"<VideoClipTrackItem ObjectID="v"><ClipTrackItem><ComponentOwner><Components ObjectRef="vchain"/></ComponentOwner>"#,
+        )
+        .replace(
+            "</PremiereData>",
+            r#"<VideoComponentChain ObjectID="vchain"><ComponentChain><Components><Component Index="0" ObjectRef="m"/></Components></ComponentChain></VideoComponentChain>
+<VideoFilterComponent ObjectID="m"><Component><Params><Param Index="0" ObjectRef="mc"/><Param Index="1" ObjectRef="ma"/></Params><DisplayName>Miroir</DisplayName></Component><MatchName>AE.ADBE Mirror</MatchName></VideoFilterComponent>
+<VideoComponentParam ObjectID="mc"><ParameterID>1</ParameterID><Name>Centre</Name><CurrentValue>0.25:0.5</CurrentValue></VideoComponentParam>
+<VideoComponentParam ObjectID="ma"><ParameterID>2</ParameterID><Name>Angle</Name><CurrentValue>-90</CurrentValue></VideoComponentParam>
+</PremiereData>"#,
+        );
+    let (tree, report) = read_test(xml.as_bytes()).unwrap();
+    let item = &tree.sequences[0].tracks[0].items[0];
+    let (effect, controls) = &item.mapped_effects[0];
+    assert_eq!(effect, "mirror");
+    assert!(matches!(controls["center"].value, Value::Point { x, .. } if x < 0.5));
+    assert_eq!(controls["angle"].value, Value::Float(-90.0));
+    assert!(!report.entries.iter().any(|e| e.message.contains("Mirror")));
+}

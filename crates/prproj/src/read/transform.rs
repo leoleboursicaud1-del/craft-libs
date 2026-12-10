@@ -1,5 +1,5 @@
-//! The Transform video effect (`AE.ADBE Geometry2`), read by `ParameterID` because the parameter
-//! `Name` is localised. Points are stored normalised to the frame (`x:y`); keyframes are source
+//! The Transform (`AE.ADBE Geometry2`) and Mirror (`AE.ADBE Mirror`) video effects, read by
+//! `ParameterID` because the parameter `Name` is localised. Points are stored normalised to the frame (`x:y`); keyframes are source
 //! times, as for Motion, with spatial/temporal easing approximated by linear or hold segments.
 use super::xml::child_text;
 use super::{Keyframe, Param, Value, error, referred, spend, static_parameter_value, warning};
@@ -9,9 +9,13 @@ use craft_timeline::time::Tick;
 use roxmltree::Node;
 use std::collections::BTreeMap;
 
-/// Whether a component is the Transform effect.
-pub(super) fn is_transform(match_name: Option<&str>) -> bool {
-    matches!(match_name, Some("AE.ADBE Geometry2" | "ADBE Geometry2"))
+/// The shared-catalog effect a component maps to, when this module reads it.
+pub(super) fn effect_of(match_name: Option<&str>) -> Option<&'static str> {
+    match match_name? {
+        "AE.ADBE Geometry2" | "ADBE Geometry2" => Some("transform"),
+        "AE.ADBE Mirror" | "ADBE Mirror" => Some("mirror"),
+        _ => None,
+    }
 }
 
 /// The kind of value a Transform control holds.
@@ -24,8 +28,15 @@ enum Kind {
     InvertedSwitch,
 }
 
-/// The control a `ParameterID` stores, by the id the shared effect catalog uses.
-fn control(parameter_id: &str) -> Option<(&'static str, Kind)> {
+/// The control a `ParameterID` of `effect` stores, by the id the shared effect catalog uses.
+fn control(effect: &str, parameter_id: &str) -> Option<(&'static str, Kind)> {
+    if effect == "mirror" {
+        return match parameter_id {
+            "1" => Some(("center", Kind::Point)),
+            "2" => Some(("angle", Kind::Number)),
+            _ => None,
+        };
+    }
     Some(match parameter_id {
         "1" => ("anchor", Kind::Point),
         "2" => ("position", Kind::Point),
@@ -71,6 +82,7 @@ fn value(raw: &str, kind: Kind) -> Result<Value> {
 /// A Transform component's controls by catalog id, each with its value and source-time keyframes.
 pub(super) fn read<'a, 'i>(
     c: Node<'a, 'i>,
+    effect: &str,
     ids: &BTreeMap<&str, Node<'a, 'i>>,
     work: &mut usize,
     report: &mut Report,
@@ -79,7 +91,7 @@ pub(super) fn read<'a, 'i>(
     for ptr in c.descendants().filter(|n| n.has_tag_name("Param")) {
         let Some(p) = referred(Some(ptr), ids, "ObjectRef") else { continue };
         spend(work, p)?;
-        let Some((id, kind)) = child_text(p, "ParameterID").and_then(control) else { continue };
+        let Some((id, kind)) = child_text(p, "ParameterID").and_then(|id| control(effect, id)) else { continue };
         let Some(raw) = static_parameter_value(p) else { continue };
         let mut param = Param::new(value(raw, kind)?);
         if child_text(p, "IsTimeVarying").is_some_and(|v| v == "1" || v.eq_ignore_ascii_case("true")) {

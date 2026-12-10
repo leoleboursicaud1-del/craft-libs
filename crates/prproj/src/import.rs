@@ -607,9 +607,29 @@ impl<'d> Imp<'d, '_, '_> {
 
     /// The Transform effect, its points converted from frame-normalised to sequence pixels.
     fn transform(&mut self, c: &mut TrackItem, item: &Item, settings: &SequenceSettings) {
+        let pixels = |control: &str, p: &Param| {
+            let p =
+                if matches!(control, "anchor" | "position" | "center") { p.clone().in_pixels(settings.width, settings.height) } else { p.clone() };
+            param_of(&p, value_of)
+        };
         for (control, p) in &item.transform {
-            let p = if matches!(control.as_str(), "anchor" | "position") { p.clone().in_pixels(settings.width, settings.height) } else { p.clone() };
-            self.set(c, "transform", control, param_of(&p, value_of));
+            self.set(c, "transform", control, pixels(control, p));
+        }
+        // A stacked Transform is its own instance after the first, in chain order; so is each
+        // other mapped effect.
+        let stacked = item.extra_transforms.iter().map(|c| ("transform", c));
+        for (effect, extra) in stacked.chain(item.mapped_effects.iter().map(|(e, c)| (e.as_str(), c))) {
+            let Some(def) = self.b.catalog.effect(effect).filter(|d| !d.intrinsic) else {
+                self.warn(format!("effect \"{effect}\" is not among the application's effects; it was not imported"));
+                continue;
+            };
+            let mut instance = def.instance();
+            for (control, p) in extra {
+                if let Some(pd) = def.param(control) {
+                    instance.params.insert(pd.id.clone(), pixels(control, p));
+                }
+            }
+            c.effects.push(instance);
         }
     }
 

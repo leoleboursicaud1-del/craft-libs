@@ -234,6 +234,12 @@ pub struct Item {
     /// frame, `scale_height`, `rotation`...), each with its source-time keyframes; empty without one.
     #[serde(default)]
     pub transform: BTreeMap<String, Param>,
+    /// Further Transform effects after the first, in chain order.
+    #[serde(default)]
+    pub extra_transforms: Vec<BTreeMap<String, Param>>,
+    /// Other effects read by catalog id (`mirror`), each with its controls, in chain order.
+    #[serde(default)]
+    pub mapped_effects: Vec<(String, BTreeMap<String, Param>)>,
     /// Its head and tail transitions.
     pub transitions: Vec<SourceTransition>,
 }
@@ -934,6 +940,8 @@ struct Components {
     motion: BTreeMap<String, String>,
     motion_keys: BTreeMap<String, Param>,
     transform: BTreeMap<String, Param>,
+    extra_transforms: Vec<BTreeMap<String, Param>>,
+    mapped_effects: Vec<(String, BTreeMap<String, Param>)>,
     audio: BTreeMap<String, Param>,
     color: Vec<ColorComponent>,
     graphic: bool,
@@ -1230,6 +1238,8 @@ impl<'a, 'i> Reader<'a, 'i, '_> {
             disabled,
             motion_keys: parts.motion_keys,
             transform: parts.transform,
+            extra_transforms: parts.extra_transforms,
+            mapped_effects: parts.mapped_effects,
             media_path: source.media_path,
             synthetic: source.synthetic,
             adjustment_layer: source.adjustment_layer,
@@ -1288,8 +1298,22 @@ impl<'a, 'i> Reader<'a, 'i, '_> {
         }
         if matches!(match_name, Some("AE.ADBE Motion" | "ADBE Motion")) {
             self.motion_params(c, parts)?;
-        } else if kind == "video" && transform::is_transform(match_name) && parts.transform.is_empty() {
-            parts.transform = transform::read(c, &self.objects.ids, self.work, self.report)?;
+        } else if kind == "video"
+            && let Some(effect) = transform::effect_of(match_name)
+        {
+            let controls = transform::read(c, effect, &self.objects.ids, self.work, self.report)?;
+            if effect != "transform" {
+                if parts.mapped_effects.len() >= 64 {
+                    return Err(error("too many effects on one clip"));
+                }
+                parts.mapped_effects.push((effect.to_string(), controls));
+            } else if parts.transform.is_empty() {
+                parts.transform = controls;
+            } else if parts.extra_transforms.len() < 16 {
+                parts.extra_transforms.push(controls);
+            } else {
+                return Err(error("too many Transform effects on one clip"));
+            }
         } else if kind == "video" && is_color_component(c) {
             parts.color.push(color::read(c, &self.objects.ids, self.work, self.report, &mut self.decoded)?);
         } else if kind == "audio" && match_name.is_some_and(|m| m.starts_with("Internal Volume") || m.starts_with("Internal Channel Volume")) {

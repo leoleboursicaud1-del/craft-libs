@@ -106,6 +106,8 @@ pub fn clip(id: &str, start: i64, end: i64) -> Item {
         motion: Default::default(),
         motion_keys: Default::default(),
         transform: Default::default(),
+        extra_transforms: Default::default(),
+        mapped_effects: Default::default(),
         transitions: Vec::new(),
     }
 }
