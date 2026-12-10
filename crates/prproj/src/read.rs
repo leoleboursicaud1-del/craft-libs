@@ -190,6 +190,9 @@ pub struct Item {
     pub source_out: Tick,
     /// Playback speed (`PlaybackSpeed`; 1 when not stored).
     pub speed: f64,
+    /// Audio clip gain (Audio Gain), as the stored linear factor: 1 is 0 dB, 0.1 is -20 dB.
+    #[serde(default = "unity_gain")]
+    pub gain: f64,
     /// The resolved path of its media file; none for generated media, adjustment layers, nests,
     /// graphics and unresolved sources.
     pub media_path: Option<String>,
@@ -389,6 +392,10 @@ fn descendant<'a, 'i>(n: Node<'a, 'i>, name: &str) -> Option<Node<'a, 'i>> {
     n.descendants().find(|c| c.is_element() && c.tag_name().name() == name)
 }
 /// The trimmed text of [`descendant`].
+/// The gain of an item that stores none: 0 dB.
+fn unity_gain() -> f64 {
+    1.0
+}
 fn value<'a>(n: Node<'a, '_>, name: &str) -> Option<&'a str> {
     descendant(n, name).and_then(|n| n.text()).map(str::trim)
 }
@@ -741,13 +748,16 @@ impl<'a, 'i> Objects<'a, 'i> {
             }
             if n.has_tag_name("Sequence") {
                 sequence_count += 1;
-                let name = child_text(n, "Name").ok_or_else(|| error("sequence without name"))?;
                 let uid = n.attribute("ObjectUID").filter(|uid| !uid.is_empty()).ok_or_else(|| error("sequence without ObjectUID"))?;
                 // Every item that uses the sequence copies this identifier into `nested_sequence`.
                 if uid.len() > 4096 {
                     return Err(error("sequence identifier is too long"));
                 }
-                objects.names.entry(name).and_modify(|entry| *entry = None).or_insert(Some(uid));
+                // Premiere saves a multi-camera source sequence without a `Name`; it is still reached
+                // through its ObjectUID, so only named sequences go in the by-name lookup.
+                if let Some(name) = child_text(n, "Name") {
+                    objects.names.entry(name).and_modify(|entry| *entry = None).or_insert(Some(uid));
+                }
             }
             if n.has_tag_name("Media") {
                 objects.add_media(n, base_dir)?;
@@ -1120,6 +1130,10 @@ impl<'a, 'i> Reader<'a, 'i, '_> {
             None => Tick(source_in.0.checked_add((end.0 - start.0).max(0)).ok_or_else(|| error("source time overflow"))?),
         };
         let speed = clip.and_then(|s| value(s, "PlaybackSpeed")).unwrap_or("1").parse::<f64>().map_err(|_| error("invalid playback speed"))?;
+        let gain = match clip.and_then(|s| child_text(s, "Gain")) {
+            Some(raw) => raw.trim().parse::<f64>().ok().filter(|g| g.is_finite() && *g >= 0.0).ok_or_else(|| error("invalid audio clip gain"))?,
+            None => 1.0,
+        };
         let unsupported = if end <= start {
             Some("timeline item must have positive duration")
         } else if !speed.is_finite()
@@ -1168,6 +1182,7 @@ impl<'a, 'i> Reader<'a, 'i, '_> {
             source_in,
             source_out,
             speed,
+            gain,
             text: parts.text,
             audio_category,
             effects: parts.effects,

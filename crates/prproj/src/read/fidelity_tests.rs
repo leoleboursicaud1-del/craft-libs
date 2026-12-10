@@ -251,3 +251,29 @@ fn a_volume_component_named_only_by_match_name_is_still_volume() {
     assert_eq!(c.audio["volume.level"].keyframes.len(), 3);
     assert!((level_db(c.audio["channel_volume.left"].value.as_f64().unwrap()) + 6.0).abs() < 1e-6);
 }
+
+#[test]
+fn audio_clip_gain_is_read_and_defaults_to_unity() {
+    let (tree, _) = read_test(fixture().as_bytes()).unwrap();
+    let plain = &tree.sequences[0].tracks[1].items[0];
+    assert_eq!(plain.gain, 1.0);
+    let lowered = fixture()
+        .replace("<PlaybackSpeed>1</PlaybackSpeed></AudioClip>", "<PlaybackSpeed>1</PlaybackSpeed><Gain>0.10000000149011612</Gain></AudioClip>");
+    let (tree, _) = read_test(lowered.as_bytes()).unwrap();
+    let item = &tree.sequences[0].tracks[1].items[0];
+    assert!(item.gain < plain.gain, "a clip turned down in Premiere must read quieter than one left at 0 dB");
+    let broken = fixture().replace("<PlaybackSpeed>1</PlaybackSpeed></AudioClip>", "<PlaybackSpeed>1</PlaybackSpeed><Gain>loud</Gain></AudioClip>");
+    assert!(read_test(broken.as_bytes()).is_err());
+}
+
+#[test]
+fn a_sequence_saved_without_a_name_does_not_refuse_the_project() {
+    // Premiere saves multi-camera source sequences with no `Name`.
+    let unnamed = fixture().replace(
+        "</PremiereData>",
+        r#"<Sequence ObjectUID="multicam"><TrackGroups></TrackGroups></Sequence>
+</PremiereData>"#,
+    );
+    let (tree, _) = read_test(unnamed.as_bytes()).unwrap();
+    assert!(tree.sequences.iter().any(|s| s.name == "Example"));
+}

@@ -380,6 +380,7 @@ fn nesting_depth_is_checked_even_with_shortcuts_to_shared_sequences() {
         source_in: Tick::ZERO,
         source_out: Tick(TPS),
         speed: 1.0,
+        gain: 1.0,
         media_path: None,
         synthetic: None,
         adjustment_layer: None,

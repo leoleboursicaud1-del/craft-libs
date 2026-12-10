@@ -367,6 +367,9 @@ impl<'d> Imp<'d, '_, '_> {
         let source = self.source(settings, kind, item)?;
         let mut c = self.b.clip(source, kind, &item.label, item.start, duration, item.source_in);
         c.speed = item.speed;
+        if item.gain != 1.0 {
+            c.gain_db = gain_to_db(item.gain);
+        }
         self.cover(source, c.source_out());
         c.enabled = !item.disabled;
         if let Some(link) = item.link.as_deref() {

@@ -92,6 +92,7 @@ pub fn clip(id: &str, start: i64, end: i64) -> Item {
         source_in: Tick::ZERO,
         source_out: s(end - start),
         speed: 1.0,
+        gain: 1.0,
         media_path: Some(format!("/media/{id}.mov")),
         synthetic: None,
         adjustment_layer: None,
