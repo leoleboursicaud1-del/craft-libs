@@ -93,6 +93,7 @@ pub fn clip(id: &str, start: i64, end: i64) -> Item {
         source_out: s(end - start),
         speed: 1.0,
         gain: 1.0,
+        scale_to_frame: false,
         media_path: Some(format!("/media/{id}.mov")),
         synthetic: None,
         adjustment_layer: None,
@@ -103,6 +104,7 @@ pub fn clip(id: &str, start: i64, end: i64) -> Item {
         effects: Vec::new(),
         motion: Default::default(),
         motion_keys: Default::default(),
+        transform: Default::default(),
         transitions: Vec::new(),
     }
 }

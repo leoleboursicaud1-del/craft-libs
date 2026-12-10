@@ -290,3 +290,30 @@ fn a_track_turned_down_on_its_fader_reads_quieter() {
     );
     assert!(volume(&lowered) < unset);
 }
+
+#[test]
+fn a_transform_zoom_is_read_by_parameter_id_with_its_keyframes() {
+    // Hand-written after the shape Premiere writes; names are localised, so only ParameterID counts.
+    let xml = fixture()
+        .replace(
+            r#"<VideoClipTrackItem ObjectID="v"><ClipTrackItem>"#,
+            r#"<VideoClipTrackItem ObjectID="v"><ClipTrackItem><ComponentOwner><Components ObjectRef="vchain"/></ComponentOwner>"#,
+        )
+        .replace(
+            "</PremiereData>",
+            r#"<VideoComponentChain ObjectID="vchain"><ComponentChain><Components><Component Index="0" ObjectRef="geo"/></Components></ComponentChain></VideoComponentChain>
+<VideoFilterComponent ObjectID="geo"><Component><Params><Param Index="1" ObjectRef="gpos"/><Param Index="3" ObjectRef="gscale"/><Param Index="9" ObjectRef="gshutter"/></Params><DisplayName>Transformation</DisplayName></Component><MatchName>AE.ADBE Geometry2</MatchName></VideoFilterComponent>
+<VideoComponentParam ObjectID="gpos"><ParameterID>2</ParameterID><Name>Position</Name><CurrentValue>0.25:0.5</CurrentValue></VideoComponentParam>
+<VideoComponentParam ObjectID="gscale"><ParameterID>3</ParameterID><Name>Hauteur d'échelle</Name><StartKeyframe>-91445760000000000,100.,0,0,0,0,0,0</StartKeyframe><IsTimeVarying>true</IsTimeVarying><Keyframes>0,100.,0,0;254016000000,130.,0,0;</Keyframes></VideoComponentParam>
+<VideoComponentParam ObjectID="gshutter"><ParameterID>9</ParameterID><Name>Utiliser l'angle</Name><CurrentValue>true</CurrentValue></VideoComponentParam>
+</PremiereData>"#,
+        );
+    let (tree, report) = read_test(xml.as_bytes()).unwrap();
+    let t = &tree.sequences[0].tracks[0].items[0].transform;
+    let zoom = &t["scale_height"].keyframes;
+    assert!(zoom.len() == 2 && zoom[0].value != zoom[1].value, "the zoom's keyframes must survive");
+    assert!(matches!(t["position"].value, Value::Point { x, .. } if x < 0.5));
+    // Stored as "use the sequence's shutter angle": the effect's own angle is then off.
+    assert_eq!(t["shutter_override"].value, Value::Bool(false));
+    assert!(!report.entries.iter().any(|e| e.message.contains("Transformation not rendered")));
+}

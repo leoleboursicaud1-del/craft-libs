@@ -41,6 +41,7 @@ mod color;
 mod items;
 mod markers;
 mod motion;
+mod transform;
 mod xml;
 
 pub use audio::level_db;
@@ -196,6 +197,10 @@ pub struct Item {
     /// Audio clip gain (Audio Gain), as the stored linear factor: 1 is 0 dB, 0.1 is -20 dB.
     #[serde(default = "unity_gain")]
     pub gain: f64,
+    /// Scale to Frame Size (`ScaleToFramePolicy` 1 on the video clip): the picture is fitted to
+    /// the sequence frame before Motion applies.
+    #[serde(default)]
+    pub scale_to_frame: bool,
     /// The resolved path of its media file; none for generated media, adjustment layers, nests,
     /// graphics and unresolved sources.
     pub media_path: Option<String>,
@@ -221,6 +226,10 @@ pub struct Item {
     /// Animated Motion controls, with their source-time keyframes.
     #[serde(default)]
     pub motion_keys: BTreeMap<String, Param>,
+    /// The Transform effect's controls by catalog id (`anchor`, `position` normalised to the
+    /// frame, `scale_height`, `rotation`...), each with its source-time keyframes; empty without one.
+    #[serde(default)]
+    pub transform: BTreeMap<String, Param>,
     /// Its head and tail transitions.
     pub transitions: Vec<SourceTransition>,
 }
@@ -490,12 +499,20 @@ fn media_path(n: Node<'_, '_>, base_dir: Option<&str>) -> Option<String> {
         return None;
     }
     let stored = child_text(n, "ActualMediaFilePath").or_else(|| child_text(n, "FilePath")).filter(|p| !p.is_empty())?;
+    let stored = collapse_leading_slashes(stored);
     if let (Some(base), Some(relative)) = (base_dir, relative_media_path(n, base_dir))
         && foreign_absolute(stored, base)
     {
         return Some(relative);
     }
     Some(craft_timeline::path::resolve_path(stored, base_dir))
+}
+
+/// A POSIX path saved with three or more leading slashes (`///Users/...`, as some Premiere
+/// projects store it) names the same file as with one; two stay, as they can name a share.
+fn collapse_leading_slashes(path: &str) -> &str {
+    let rest = path.trim_start_matches('/');
+    if path.len() - rest.len() >= 3 { &path[path.len() - rest.len() - 1..] } else { path }
 }
 
 /// The four-character code generated media stores as its decimal "file path", if it has one.
@@ -893,6 +910,7 @@ struct Components {
     effects: Vec<String>,
     motion: BTreeMap<String, String>,
     motion_keys: BTreeMap<String, Param>,
+    transform: BTreeMap<String, Param>,
     audio: BTreeMap<String, Param>,
     color: Vec<ColorComponent>,
     graphic: bool,
@@ -1134,6 +1152,7 @@ impl<'a, 'i> Reader<'a, 'i, '_> {
             None => Tick(source_in.0.checked_add((end.0 - start.0).max(0)).ok_or_else(|| error("source time overflow"))?),
         };
         let speed = clip.and_then(|s| value(s, "PlaybackSpeed")).unwrap_or("1").parse::<f64>().map_err(|_| error("invalid playback speed"))?;
+        let scale_to_frame = clip.and_then(|s| child_text(s, "ScaleToFramePolicy")).is_some_and(|v| v.trim() == "1");
         let gain = match clip.and_then(|s| child_text(s, "Gain")) {
             Some(raw) => raw.trim().parse::<f64>().ok().filter(|g| g.is_finite() && *g >= 0.0).ok_or_else(|| error("invalid audio clip gain"))?,
             None => 1.0,
@@ -1175,6 +1194,7 @@ impl<'a, 'i> Reader<'a, 'i, '_> {
             graphic: parts.graphic,
             disabled,
             motion_keys: parts.motion_keys,
+            transform: parts.transform,
             media_path: source.media_path,
             synthetic: source.synthetic,
             adjustment_layer: source.adjustment_layer,
@@ -1187,6 +1207,7 @@ impl<'a, 'i> Reader<'a, 'i, '_> {
             source_out,
             speed,
             gain,
+            scale_to_frame,
             text: parts.text,
             audio_category,
             effects: parts.effects,
@@ -1231,6 +1252,8 @@ impl<'a, 'i> Reader<'a, 'i, '_> {
         }
         if matches!(match_name, Some("AE.ADBE Motion" | "ADBE Motion")) {
             self.motion_params(c, parts)?;
+        } else if kind == "video" && transform::is_transform(match_name) && parts.transform.is_empty() {
+            parts.transform = transform::read(c, &self.objects.ids, self.work, self.report)?;
         } else if kind == "video" && is_color_component(c) {
             parts.color.push(color::read(c, &self.objects.ids, self.work, self.report)?);
         } else if kind == "audio" && match_name.is_some_and(|m| m.starts_with("Internal Volume") || m.starts_with("Internal Channel Volume")) {

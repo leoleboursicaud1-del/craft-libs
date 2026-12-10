@@ -371,6 +371,7 @@ impl<'d> Imp<'d, '_, '_> {
         let source = self.source(settings, kind, item)?;
         let mut c = self.b.clip(source, kind, &item.label, item.start, duration, item.source_in);
         c.speed = item.speed;
+        c.scale_to_frame = item.scale_to_frame;
         if item.gain != 1.0 {
             c.gain_db = gain_to_db(item.gain);
         }
@@ -385,6 +386,7 @@ impl<'d> Imp<'d, '_, '_> {
         }
         self.media_markers(source, &item.media_markers);
         self.motion(&mut c, item, settings);
+        self.transform(&mut c, item, settings);
         self.audio(&mut c, item);
         self.lumetri(&mut c, item);
         Some(c)
@@ -593,6 +595,14 @@ impl<'d> Imp<'d, '_, '_> {
                 _ => continue,
             };
             self.set(c, fx::MOTION, param, param_of(&p, value_of));
+        }
+    }
+
+    /// The Transform effect, its points converted from frame-normalised to sequence pixels.
+    fn transform(&mut self, c: &mut TrackItem, item: &Item, settings: &SequenceSettings) {
+        for (control, p) in &item.transform {
+            let p = if matches!(control.as_str(), "anchor" | "position") { p.clone().in_pixels(settings.width, settings.height) } else { p.clone() };
+            self.set(c, "transform", control, param_of(&p, value_of));
         }
     }
 

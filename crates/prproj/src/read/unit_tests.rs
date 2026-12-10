@@ -381,6 +381,7 @@ fn nesting_depth_is_checked_even_with_shortcuts_to_shared_sequences() {
         source_out: Tick(TPS),
         speed: 1.0,
         gain: 1.0,
+        scale_to_frame: false,
         media_path: None,
         synthetic: None,
         adjustment_layer: None,
@@ -391,6 +392,7 @@ fn nesting_depth_is_checked_even_with_shortcuts_to_shared_sequences() {
         effects: vec![],
         motion: BTreeMap::new(),
         motion_keys: BTreeMap::new(),
+        transform: BTreeMap::new(),
         transitions: vec![],
     };
     let mut seqs = Vec::new();
@@ -1151,4 +1153,11 @@ fn hostile_projects_never_panic_or_hang() {
             let _ = read_test(data);
         });
     }
+}
+
+#[test]
+fn a_media_path_saved_with_three_slashes_names_the_same_file() {
+    assert_eq!(collapse_leading_slashes("///Users/a/b.mov"), "/Users/a/b.mov");
+    assert_eq!(collapse_leading_slashes("/Users/a/b.mov"), "/Users/a/b.mov");
+    assert_eq!(collapse_leading_slashes("//server/share/b.mov"), "//server/share/b.mov");
 }
